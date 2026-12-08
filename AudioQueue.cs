@@ -1,4 +1,6 @@
+using System.Text.Json;
 using System.Threading.Channels;
+using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
 using Microsoft.Extensions.Hosting;
@@ -7,7 +9,7 @@ using Microsoft.Extensions.Logging;
 namespace AudioAdjuster4Jellyfin;
 
 public sealed class AudioQueue(IMediaEncoder encoder, ILibraryMonitor monitor, ILogger<AudioQueue> logger,
-    DiscordNotifications discord)
+    DiscordNotifications discord, IApplicationPaths applicationPaths)
     : BackgroundService
 {
     private readonly LinkedList<(Guid Id, string Path, AudioSettings Settings)> _pending = new();
@@ -16,7 +18,8 @@ public sealed class AudioQueue(IMediaEncoder encoder, ILibraryMonitor monitor, I
         SingleReader = true,
         FullMode = BoundedChannelFullMode.DropWrite
     });
-    private readonly Dictionary<Guid, Job> _jobs = new();
+    private readonly string _historyPath = GetHistoryPath(applicationPaths);
+    private readonly Dictionary<Guid, Job> _jobs = LoadHistory(GetHistoryPath(applicationPaths), logger);
     private readonly HashSet<string> _activePaths = new(OperatingSystem.IsWindows()
         ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
     private readonly object _gate = new();
@@ -49,6 +52,7 @@ public sealed class AudioQueue(IMediaEncoder encoder, ILibraryMonitor monitor, I
             _pending.AddLast((id, path, settings));
             _activePaths.Add(path);
             _jobs[id] = new(id, name, "Queued", null, DateTimeOffset.UtcNow);
+            SaveHistory();
             discord.Enqueue(_jobs[id], path, settings);
             _ready.Writer.TryWrite(true);
             return true;
@@ -187,6 +191,55 @@ public sealed class AudioQueue(IMediaEncoder encoder, ILibraryMonitor monitor, I
             .OrderByDescending(job => job.Updated).Skip(25).ToArray())
             _jobs.Remove(old.Id);
 
+        SaveHistory();
         return finished;
+    }
+
+    private static string GetHistoryPath(IApplicationPaths paths) =>
+        Path.Combine(paths.DataPath, "AudioAdjuster4Jellyfin", "jobs.json");
+
+    private static Dictionary<Guid, Job> LoadHistory(string path, ILogger<AudioQueue> logger)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            var jobs = JsonSerializer.Deserialize<Job[]>(stream) ?? [];
+            return jobs.OrderByDescending(job => job.Updated).Take(25).ToDictionary(job => job.Id, job =>
+                IsActive(job) ? job with
+                {
+                    State = "Stopped",
+                    Message = "Jellyfin restarted before this adjustment finished.",
+                    Phase = null,
+                    Percent = null
+                } : job);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return [];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+        {
+            logger.LogWarning(ex, "Could not load audio adjustment history from {HistoryPath}", path);
+            return [];
+        }
+    }
+
+    private void SaveHistory()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_historyPath)!);
+            var temporaryPath = _historyPath + ".tmp";
+            using (var stream = File.Create(temporaryPath))
+            {
+                JsonSerializer.Serialize(stream, _jobs.Values);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temporaryPath, _historyPath, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning(ex, "Could not save audio adjustment history to {HistoryPath}", _historyPath);
+        }
     }
 }

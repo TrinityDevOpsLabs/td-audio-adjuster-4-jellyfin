@@ -1,3 +1,4 @@
+using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.MediaEncoding;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -13,7 +14,7 @@ public sealed class AudioQueueTests : IDisposable
     public void DeduplicatesCapsAndCancelsPendingAdjustments()
     {
         using var discord = CreateDiscord();
-        using var queue = new AudioQueue(Mock.Of<IMediaEncoder>(), Mock.Of<ILibraryMonitor>(), NullLogger<AudioQueue>.Instance, discord);
+        using var queue = CreateQueue(discord);
         var id = Guid.NewGuid();
         var settings = new AudioSettings();
         Assert.True(queue.TrySubmit(id, "one", "path", settings));
@@ -42,7 +43,7 @@ public sealed class AudioQueueTests : IDisposable
         var monitor = new Mock<ILibraryMonitor>();
         monitor.Setup(x => x.ReportFileSystemChanged(path)).Throws(new IOException("Monitor unavailable"));
         using var discord = CreateDiscord();
-        using var queue = new AudioQueue(encoder.Object, monitor.Object, NullLogger<AudioQueue>.Instance, discord);
+        using var queue = CreateQueue(discord, encoder.Object, monitor.Object);
         var failed = Guid.NewGuid();
         var completed = Guid.NewGuid();
         Assert.True(queue.TrySubmit(failed, "missing", Path.Combine(_directory, "missing.mkv"), new AudioSettings()));
@@ -65,6 +66,34 @@ public sealed class AudioQueueTests : IDisposable
         {
             await queue.StopAsync(CancellationToken.None);
         }
+
+        using var reloaded = CreateQueue(discord);
+        Assert.Equal(queue.GetJobs(), reloaded.GetJobs());
+    }
+
+    [Fact]
+    public void RestoresQueuedAdjustmentsAsStoppedAndAllowsResubmission()
+    {
+        using var discord = CreateDiscord();
+        var id = Guid.NewGuid();
+        var settings = new AudioSettings();
+        using (var queue = CreateQueue(discord))
+            Assert.True(queue.TrySubmit(id, "sample", "path", settings));
+
+        using var reloaded = CreateQueue(discord);
+        var job = Assert.Single(reloaded.GetJobs());
+        Assert.Equal(id, job.Id);
+        Assert.Equal("Stopped", job.State);
+        Assert.False(reloaded.IsActive(id));
+        Assert.True(reloaded.TrySubmit(id, "sample", "path", settings));
+    }
+
+    private AudioQueue CreateQueue(DiscordNotifications discord, IMediaEncoder? encoder = null, ILibraryMonitor? monitor = null)
+    {
+        var paths = new Mock<IApplicationPaths>();
+        paths.SetupGet(x => x.DataPath).Returns(_directory);
+        return new AudioQueue(encoder ?? Mock.Of<IMediaEncoder>(), monitor ?? Mock.Of<ILibraryMonitor>(),
+            NullLogger<AudioQueue>.Instance, discord, paths.Object);
     }
 
     private static DiscordNotifications CreateDiscord() =>
