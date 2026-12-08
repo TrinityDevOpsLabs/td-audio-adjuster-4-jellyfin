@@ -9,6 +9,14 @@
         "imageUrl": "https://raw.githubusercontent.com/TrinityDevOpsLabs/td-audio-adjuster-4-jellyfin/main/images/AudioAdjuster4Jellyfin.png",
         "versions": [
             {
+                "version": "1.5.0.0",
+                "targetAbi": "12.0.0.0",
+                "sourceUrl": "https://github.com/TrinityDevOpsLabs/td-audio-adjuster-4-jellyfin/releases/download/v1.5.0/audioadjuster4jellyfin_1.5.0.zip",
+                "checksum": "0b3699a5304c483177c8288146c861dd",
+                "timestamp": "2026-12-08T19:58:26Z",
+                "changelog": "## Changes\n\n### Added\n\n- feat: persist audio adjustment history across restarts ([3757465](https://github.com/TrinityDevOpsLabs/td-audio-adjuster-4-jellyfin/commit/3757465167ade1cb0cbb4086ea95d23189fae722))\n\n### Other changes\n\n- chore: index AudioAdjuster4Jellyfin v1.4.0 ([f1b24c7](https://github.com/TrinityDevOpsLabs/td-audio-adjuster-4-jellyfin/commit/f1b24c7620205777d9edbf1d30523d9bd1671a2a))\n- test: add plugin tests and enforce 80% line coverage in CI ([d24e4d1](https://github.com/TrinityDevOpsLabs/td-audio-adjuster-4-jellyfin/commit/d24e4d1b119c95f79f6578d19f28d681d4bd0d4d))\n- ci: split tests and coverage into a separate workflow ([e2f520c](https://github.com/TrinityDevOpsLabs/td-audio-adjuster-4-jellyfin/commit/e2f520c3075233d6de012477680274796060dcda))\n- Merge pull request #14 from TrinityDevOpsLabs/test/audio-adjuster-coverage ([d324595](https://github.com/TrinityDevOpsLabs/td-audio-adjuster-4-jellyfin/commit/d324595d981ddd622fcac2344a8034db181236d9))\n- ci: cache FFmpeg binaries for GitHub Actions tests ([01bd688](https://github.com/TrinityDevOpsLabs/td-audio-adjuster-4-jellyfin/commit/01bd688512985d01dc7a3e73575c2a213616aed3))\n- Merge pull request #15 from TrinityDevOpsLabs/feat/hide-queued-movies-from-search ([7ce42e3](https://github.com/TrinityDevOpsLabs/td-audio-adjuster-4-jellyfin/commit/7ce42e31ab7fa28a937d479035fdec73e2a04bdd))\n\n**Full Changelog:** https://github.com/TrinityDevOpsLabs/td-audio-adjuster-4-jellyfin/compare/v1.4.0...v1.5.0\n"
+            },
+            {
                 "version": "1.4.0.0",
                 "targetAbi": "12.0.0.0",
                 "sourceUrl": "https://github.com/TrinityDevOpsLabs/td-audio-adjuster-4-jellyfin/releases/download/v1.4.0/audioadjuster4jellyfin_1.4.0.zip",
