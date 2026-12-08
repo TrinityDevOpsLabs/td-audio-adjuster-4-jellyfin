@@ -19,6 +19,10 @@
             background: rgba(127, 127, 127, 0.2);
         }
 
+        #audioMovieResult .audioMovieOption[hidden] {
+            display: none;
+        }
+
         #audioMovieSelection[data-selected] {
             border: 1px solid currentColor;
             border-radius: 4px;
@@ -48,6 +52,19 @@
 
         #audioJobs .audioJobProgress {
             margin-top: 0.45em;
+        }
+
+        #audioStatusGuide summary {
+            cursor: pointer;
+        }
+
+        #audioStatusGuide dt {
+            font-weight: bold;
+        }
+
+        #audioStatusGuide dd {
+            margin-inline-start: 0;
+            margin-bottom: 0.5em;
         }
 
         #audioJobs progress {
@@ -172,6 +189,25 @@
             <section class="verticalSection" aria-labelledby="audioProgressHeading">
                 <h2 id="audioProgressHeading">Adjustment progress</h2>
                 <p id="audioProgressStatus" role="status"></p>
+                <details id="audioStatusGuide">
+                    <summary>Status guide</summary>
+                    <dl>
+                        <dt data-job-state="Queued">Waiting</dt>
+                        <dd>This movie is in the queue and will start when earlier adjustments finish.</dd>
+                        <dt data-job-state="Running">Adjusting audio</dt>
+                        <dd>The plugin is applying your saved audio settings to this movie.</dd>
+                        <dt data-job-state="Canceling">Canceling</dt>
+                        <dd>The plugin is stopping this adjustment.</dd>
+                        <dt data-job-state="Canceled">Canceled</dt>
+                        <dd>This adjustment was canceled. You can resubmit the movie to try again.</dd>
+                        <dt data-job-state="Completed">Finished</dt>
+                        <dd>The audio adjustment finished successfully.</dd>
+                        <dt data-job-state="Failed">Could not finish</dt>
+                        <dd>The adjustment encountered an error. Check the job message for details before resubmitting.</dd>
+                        <dt data-job-state="Stopped">Stopped</dt>
+                        <dd>This adjustment was interrupted before it finished. You can resubmit the movie to try again.</dd>
+                    </dl>
+                </details>
                 <ul id="audioJobs" aria-label="Recent movie adjustments"></ul>
                 <button is="emby-button" class="raised" type="button" id="audioRefresh">Refresh progress</button>
             </section>
@@ -213,7 +249,11 @@
             let pendingMovieId = '';
             let progressTimer;
             let progressRefresh;
+            let activeMovieIds = new Set();
             const cancelRequests = new Set();
+            const jobStatusLabels = Object.fromEntries(Array.from(
+                find('audioStatusGuide').querySelectorAll('[data-job-state]'),
+                term => [term.dataset.jobState, term.textContent]));
 
             function closeConfirmation() {
                 pendingMovieId = '';
@@ -233,6 +273,9 @@
 
             async function searchMovies(query, revision) {
                 try {
+                    await refresh();
+                    if (revision !== movieSearchRevision) return;
+
                     const result = await ApiClient.ajax({
                         type: 'GET',
                         url: ApiClient.getUrl('Items', {
@@ -241,6 +284,7 @@
                             IncludeItemTypes: 'Movie',
                             Recursive: true,
                             IsPlaceHolder: false,
+                            ExcludeItemIds: [...activeMovieIds].join(','),
                             Limit: 10,
                             EnableTotalRecordCount: false
                         }),
@@ -248,7 +292,7 @@
                     });
                     if (revision !== movieSearchRevision) return;
 
-                    const movies = result.Items;
+                    const movies = result.Items.filter(movie => !activeMovieIds.has(normalizeMovieId(movie.Id)));
                     let libraries = {};
                     if (movies.length) {
                         libraries = await ApiClient.ajax({
@@ -262,11 +306,13 @@
                     if (revision !== movieSearchRevision) return;
 
                     const options = movies.map(movie => {
-                        const names = libraries[movie.Id.replaceAll('-', '').toLowerCase()] || [];
+                        const movieId = normalizeMovieId(movie.Id);
+                        const names = libraries[movieId] || [];
                         const details = [movie.ProductionYear, ...names].filter(Boolean).join(' · ');
                         const option = document.createElement('button');
                         option.type = 'button';
                         option.className = 'audioMovieOption';
+                        option.dataset.movieId = movieId;
                         option.textContent = movie.Name;
                         if (details) {
                             const metadata = document.createElement('span');
@@ -289,11 +335,27 @@
                         return option;
                     });
                     movieResult.replaceChildren(...options);
-                    movieMatches.hidden = options.length === 0;
-                    movieMatches.open = options.length > 0;
-                    setMovieSearchStatus(options.length ? options.length + ' movies found.' : 'No matching movies found.');
+                    movieMatches.open = true;
+                    updateMovieMatches();
                 } catch {
                     if (revision === movieSearchRevision) setMovieSearchStatus('Movie search failed. Please try again.');
+                }
+            }
+
+            function normalizeMovieId(id) {
+                return id.replaceAll('-', '').toLowerCase();
+            }
+
+            function updateMovieMatches() {
+                const options = Array.from(movieResult.children);
+                const count = options.filter(option => {
+                    option.hidden = activeMovieIds.has(option.dataset.movieId);
+                    return !option.hidden;
+                }).length;
+                movieMatches.hidden = count === 0;
+                if (!count) movieMatches.open = false;
+                if (!selectedMovie) {
+                    setMovieSearchStatus(count ? count + ' movies found.' : 'No matching movies found.');
                 }
             }
 
@@ -326,7 +388,10 @@
                 const jobs = await ApiClient.ajax({
                     type: 'GET', url: ApiClient.getUrl('AudioAdjuster/jobs'), dataType: 'json'
                 });
-                const labels = { Queued: 'Waiting', Running: 'Adjusting audio', Canceling: 'Canceling', Canceled: 'Canceled', Completed: 'Finished', Failed: 'Could not finish', Stopped: 'Stopped' };
+                activeMovieIds = new Set(jobs
+                    .filter(job => ['Queued', 'Running', 'Canceling'].includes(job.State))
+                    .map(job => normalizeMovieId(job.Id)));
+                if (movieResult.children.length) updateMovieMatches();
                 const list = find('audioJobs');
                 const focusedId = document.activeElement?.dataset.cancelJob;
                 let nextFocus;
@@ -340,7 +405,7 @@
                     title.textContent = job.Name;
                     const state = document.createElement('span');
                     state.className = 'audioJobState';
-                    state.textContent = labels[job.State] || job.State;
+                    state.textContent = jobStatusLabels[job.State] || job.State;
                     row.append(title, state);
                     if (job.State === 'Queued' || (job.State === 'Running' && job.Phase !== 'Finishing')) {
                         const cancel = document.createElement('button');
@@ -519,7 +584,10 @@
                 status.textContent = 'Submitting adjustment…';
                 try {
                     await ApiClient.ajax({ type: 'POST', url: ApiClient.getUrl('AudioAdjuster/movies/' + id) });
+                    activeMovieIds.add(normalizeMovieId(id));
+                    if (movieResult.children.length) updateMovieMatches();
                     status.textContent = 'Movie added. Check Adjustment progress below.';
+                    await progressRefresh?.catch(() => {});
                     await refresh().catch(error => displayError(error, progressStatus));
                 } catch (error) { await displayError(error, status); }
                 finally {

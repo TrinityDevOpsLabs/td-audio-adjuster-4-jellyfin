@@ -45,7 +45,8 @@ public sealed class PluginTests : IDisposable
             new() { Name = "Movies" }, new() { Name = "Favorites" }, new() { Name = "Movies" }
         });
         using var discord = new DiscordNotifications(library.Object, NullLogger<DiscordNotifications>.Instance);
-        using var queue = new AudioQueue(Mock.Of<IMediaEncoder>(), Mock.Of<ILibraryMonitor>(), NullLogger<AudioQueue>.Instance, discord);
+        using var queue = new AudioQueue(Mock.Of<IMediaEncoder>(), Mock.Of<ILibraryMonitor>(),
+            NullLogger<AudioQueue>.Instance, discord, CreatePaths());
         var controller = new AudioController(library.Object, queue);
         var script = Assert.IsType<FileStreamResult>(controller.Script());
         await script.FileStream.DisposeAsync();
@@ -80,6 +81,7 @@ public sealed class PluginTests : IDisposable
         services.AddSingleton(Mock.Of<IMediaEncoder>());
         services.AddSingleton(Mock.Of<ILibraryMonitor>());
         services.AddSingleton(Mock.Of<ILibraryManager>());
+        services.AddSingleton(CreatePaths());
         registrator.RegisterServices(services, Host(12));
         using var provider = services.BuildServiceProvider();
         var workers = provider.GetServices<IHostedService>().ToArray();
@@ -87,12 +89,16 @@ public sealed class PluginTests : IDisposable
         Assert.Contains(provider.GetRequiredService<DiscordNotifications>(), workers);
     }
 
-    private Plugin CreatePlugin(int major)
+    private Plugin CreatePlugin(int major) =>
+        new(CreatePaths(), Mock.Of<IXmlSerializer>(), Host(major));
+
+    private IApplicationPaths CreatePaths()
     {
         var paths = new Mock<IApplicationPaths>();
         paths.SetupGet(x => x.PluginsPath).Returns(_directory);
         paths.SetupGet(x => x.PluginConfigurationsPath).Returns(_directory);
-        return new Plugin(paths.Object, Mock.Of<IXmlSerializer>(), Host(major));
+        paths.SetupGet(x => x.DataPath).Returns(_directory);
+        return paths.Object;
     }
 
     private static IServerApplicationHost Host(int major)
